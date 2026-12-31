@@ -2,6 +2,7 @@
 
 import ast
 from collections import Counter
+from copy import deepcopy
 from decimal import Decimal, DecimalException, localcontext
 import math
 import re
@@ -88,13 +89,16 @@ def rank(query, documents, limit=3):
     return [documents[i] for i in order if scores[i] > 0][:limit]
 
 
-def documents(context):
+def documents(context, *, include_legacy=False):
     """Keep source ID, revision and chunk position. Never scan other workspaces."""
     for item in context["memories"] if context["memory"] else ():
         yield {"id": f"M{item['id']}.v{item['revision']}", "text": item["key"] + ": " + item["value"]}
     for note in context["notes"]:
         for start in range(0, len(note["body"]), 440):
             yield {"id": f"N{note['id']}@{start}", "text": note["name"] + "\n" + note["body"][start:start + 500]}
+            # Earlier versions also cited a short tail wholly inside the last hit.
+            if not include_legacy and start + 500 >= len(note["body"]):
+                break
 
 
 def string(size, description):
@@ -141,7 +145,7 @@ def schema(name):
     description, fields = DEFINITIONS[name]
     return {"type": "function", "function": {
         "name": name, "description": description, "parameters": {
-            "type": "object", "properties": fields, "required": list(fields), "additionalProperties": False,
+            "type": "object", "properties": deepcopy(fields), "required": list(fields), "additionalProperties": False,
         },
     }}
 
@@ -211,7 +215,7 @@ class Toolbox:
                 self.plan = checklist(args)
                 return {"status": "ok", "checklist": args["steps"]}
             if name == "propose_memory":
-                self.draft = args
+                self.draft = {"key": args["key"].strip(), "value": args["value"].strip()}
                 return {"status": "needs_confirmation", "instruction": "Ask the user to review the draft."}
         except (ValueError, DecimalException, SyntaxError, RecursionError):
             return {"status": "invalid_arguments", "expected": fields}

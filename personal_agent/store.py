@@ -88,10 +88,10 @@ class Store:
             self.db.close()
 
     @contextmanager
-    def transaction(self):
+    def transaction(self, *, write=True):
         with self.lock:
             with self.db as db:
-                db.execute("BEGIN IMMEDIATE")
+                db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
                 yield db
 
     def create(self, project="Personal", purpose="General", memory=False):
@@ -104,14 +104,18 @@ class Store:
     def list_chats(self):
         with self.lock:
             return [dict(r) for r in self.db.execute("""
-                SELECT id, project, purpose, updated,
+                SELECT id, project, purpose, updated, version,
                    (SELECT substr(prompt,1,72) FROM turns WHERE chat=chats.id ORDER BY id LIMIT 1) AS title
                 FROM chats ORDER BY updated DESC, rowid DESC
             """)]
 
     def _chat(self, identity, version=None):
-        row = self.db.execute("SELECT * FROM chats WHERE id=?", (clean(identity, 32),)).fetchone()
+        if clean(identity, 32) != identity:
+            raise ValueError("Invalid chat identifier.")
+        row = self.db.execute("SELECT * FROM chats WHERE id=?", (identity,)).fetchone()
         if not row:
+            if version is not None:
+                raise Conflict("This chat was deleted. Reload the list.")
             raise ValueError("Chat no longer exists.")
         if version is not None and row["version"] != number(version):
             raise Conflict("This chat changed. Reload before trying again.")
@@ -128,14 +132,14 @@ class Store:
         for note in context["notes"]:
             if source == f"N{note['id']}":
                 return {"id": source, "text": note["name"] + "\n" + note["body"]}
-        for document in documents(context):
+        for document in documents(context, include_legacy=True):
             if document["id"] == source:
                 return document
         raise ValueError("This source is no longer available in the current chat.")
 
     def snapshot(self, identity, *, for_model=False, version=None):
         """Display keeps history. Inference sees only recent turns since the last scope change."""
-        with self.transaction() as db:
+        with self.transaction(write=False) as db:
             chat = self._chat(identity, version)
             chat["memory"] = bool(chat["memory"])
             chat["plan"] = json.loads(chat["plan"]) if chat["plan"] else None

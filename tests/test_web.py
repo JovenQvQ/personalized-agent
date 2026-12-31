@@ -2,6 +2,7 @@ import http.client
 import json
 from threading import Event, Thread
 import unittest
+from unittest.mock import patch
 
 from personal_agent.models import Cancelled, Guide
 from personal_agent.store import Store
@@ -54,7 +55,7 @@ class WebTest(unittest.TestCase):
                        {"Origin": "http://example.org"}, {"Host": "example.org"}):
             self.assertEqual(self.request("/api/list", headers=header)[0], 403)
         self.assertEqual(self.request("/api/list", headers={"Content-Type": "text/plain"})[0], 400)
-        for data in ("[]", "{", '{"a":1,"a":2}', '{"a":NaN}', "1" * 128001):
+        for data in ("[]", "{", '{"a":1,"a":2}', '{"a":NaN}', '{"a":1e999}', "1" * 128001):
             self.assertEqual(self.request("/api/list", raw=data)[0], 400)
         self.assertEqual(self.request("/api/create")[0], 400)
 
@@ -71,6 +72,41 @@ class WebTest(unittest.TestCase):
         self.api("change", rate)
         self.assertEqual(self.request("/api/change", rate)[0], 409)
         self.assertEqual(self.api("open", chat)["turns"][0]["rating"], 1)
+
+    def test_delete_uses_the_version_presented_for_confirmation(self):
+        chat = self.api("create", dict(project="Mock", purpose="General", memory=False))
+        item = next(row for row in self.api("list")["chats"] if row["id"] == chat["id"])
+        delete = dict(**chat, version=item["version"], action="delete", fields={})
+        self.api("change", {**delete, "action": "attach", "fields": {"name": "Note", "body": "New"}})
+        self.assertEqual(self.request("/api/change", delete)[0], 409)
+        current = self.api("open", chat)
+        self.assertEqual(current["notes"][0]["name"], "Note")
+        self.api("change", {**delete, "version": current["version"]})
+        self.assertEqual(self.request("/api/change", delete)[0], 409)
+
+    def test_cancellation_has_a_single_commit_boundary(self):
+        chat = self.store.create()
+        payload = dict(id=chat, version=1, request="cutoff", prompt="Plan a project")
+
+        def cancel():
+            return self.server.api("/api/cancel", {"request": payload["request"]})["cancelled"]
+
+        # Simulate a stop after the last model check but before the write.
+        with patch("personal_agent.runtime.run", side_effect=lambda *a, **kw: self.assertTrue(cancel())):
+            with self.assertRaises(Cancelled):
+                self.server.turn(payload, lambda event: None)
+        self.assertFalse(self.store.snapshot(chat)["turns"])
+
+        finish = self.store.finish
+
+        def committing(*args):
+            self.assertFalse(cancel())
+            finish(*args)
+
+        with patch.object(self.store, "finish", side_effect=committing):
+            self.server.turn(payload, lambda event: None)
+        self.assertEqual(len(self.store.snapshot(chat)["turns"]), 1)
+        self.assertFalse(cancel())
 
     def test_cancel_and_busy_leave_no_turn(self):
         started = Event()

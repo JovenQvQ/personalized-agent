@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 import json
+import math
 import re
 import threading
 import time
@@ -72,13 +73,14 @@ def evidence(observation):
 
 def run(model, context, prompt, *, max_calls=4, timeout=90, emit=lambda event: None,
         cancel=None, clock=time.monotonic, check_access=lambda: None):
-    if type(max_calls) is not int or not 0 <= max_calls <= 8 or timeout <= 0:
+    if (type(max_calls) is not int or not 0 <= max_calls <= 8
+            or type(timeout) not in (int, float) or not 0 < timeout < math.inf):
         raise ValueError("Invalid turn budget.")
     cancel = cancel or threading.Event()
     started = clock()
     dialogs = messages_for(context, clean(prompt, 4000, True))
     box = Toolbox(context)
-    seen, used = set(), set()
+    seen = set()
     events = []
     report = {"events": events, "decisions": 0, "input_tokens": 0, "output_tokens": 0,
               "model_ms": 0, "history_pairs": (len(dialogs) - 2) // 2}
@@ -104,7 +106,7 @@ def run(model, context, prompt, *, max_calls=4, timeout=90, emit=lambda event: N
 
     for step in range(max_calls + 1):
         check()
-        names = [name for name in box.allowed() if name not in used] if step < max_calls else []
+        names = box.allowed() if step < max_calls else []
         if "find_slot" in names and not TIME.search(prompt):
             names.remove("find_slot")
         emit({"type": "model", "step": step + 1})
@@ -153,10 +155,6 @@ def run(model, context, prompt, *, max_calls=4, timeout=90, emit=lambda event: N
             observation = {"status": "denied", "instruction": "Do not retry. Explain the limitation."}
         else:
             observation = box.dispatch(name, args)
-            if observation["status"] not in ("invalid_arguments", "denied"):
-                # Avoid recreating state within a turn.
-                if name in ("create_plan", "read_plan", "propose_memory"):
-                    used.add(name)
         seen.add(fingerprint)
         event = {"name": name if name in DEFINITIONS else "unknown", "status": observation["status"],
                  "ms": round(1000 * (clock() - before))}
@@ -192,10 +190,12 @@ def run(model, context, prompt, *, max_calls=4, timeout=90, emit=lambda event: N
     raise AssertionError("Unreachable")
 
 
-def respond(store, model, identity, version, prompt, **options):
+def respond(store, model, identity, version, prompt, *, before_commit=None, **options):
     """Optimistic commit. A concurrent edit invalidates both the answer and its effects."""
     prompt = clean(prompt, 4000, True)
     context = store.snapshot(identity, version=number(version), for_model=True)
     result = run(model, context, prompt, check_access=lambda: store.check_version(identity, version), **options)
+    if before_commit is not None:
+        before_commit()
     store.finish(context, prompt, result)
     return result

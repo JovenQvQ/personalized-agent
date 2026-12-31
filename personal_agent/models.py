@@ -34,7 +34,12 @@ def unique(pairs):
 
 
 def reject_number(value):
-    raise ValueError("Invalid JSON number.")
+    raise ValueError("Only integer JSON numbers are supported.")
+
+
+def decode_object(raw):
+    """Shared wire format. Numeric fields in the API and tool schemas are integers."""
+    return json.loads(raw, object_pairs_hook=unique, parse_constant=reject_number, parse_float=reject_number)
 
 
 def parse(raw):
@@ -47,11 +52,15 @@ def parse(raw):
         return raw
     if not (raw.startswith(start) and raw.endswith(end)):
         raise ValueError("Mixed or partial proposal.")
-    obj = json.loads(raw[len(start):-len(end)], object_pairs_hook=unique, parse_constant=reject_number)
+    obj = decode_object(raw[len(start):-len(end)])
     if (not isinstance(obj, dict) or set(obj) != {"name", "arguments"}
             or not isinstance(obj["arguments"], dict) or not isinstance(obj["name"], str)
             or not re.fullmatch("[a-z_]{1,48}", obj["name"])):
         raise ValueError("Invalid proposal.")
+    # The next template renders structured arguments too. Check decoded strings
+    # so an escaped delimiter or lone surrogate cannot slip into that history.
+    if b"<|" in json.dumps(obj, ensure_ascii=False).encode("utf-8"):
+        raise ValueError("Invalid chat delimiter.")
     return obj
 
 
@@ -87,7 +96,7 @@ class Guide:
         if match:
             minutes, start, end, busy = match.groups()
             return proposal("find_slot", start=start, end=end, minutes=int(minutes),
-                            busy=[] if busy == "none" else busy.replace(",", " ").split())
+                            busy=[] if busy.casefold() == "none" else busy.replace(",", " ").split())
         if text.lower().startswith("remember ") and "=" in text:
             if "propose_memory" not in available:
                 return Generation("Turn on project memory in Context first.")

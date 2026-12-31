@@ -8,7 +8,7 @@ from personal_agent.models import Cancelled, Generation, Guide, ModelError, pars
 from personal_agent.runtime import messages_for, respond, run
 from personal_agent.schedule import explicit_schedule
 from personal_agent.store import Conflict, Store
-from personal_agent.tools import Toolbox, earliest_slot, rank
+from personal_agent.tools import Toolbox, earliest_slot, rank, schema
 from personal_agent.usage import records, summary
 
 
@@ -58,9 +58,31 @@ class AgentTest(unittest.TestCase):
         self.assertEqual(explicit_schedule("Slot 45 09:00-12:00 busy none")["busy"], [])
         self.assertEqual(explicit_schedule("09:00-12:00 忙 09:00-10:00 30分钟")["minutes"], 30)
 
+    def test_schedule_rejects_partial_or_contradictory_constraints(self):
+        for text in (
+            "09:00-12:00 busy 09:30-10:00 and 10:45-11:70, 45 minutes",
+            "09:00-12:00 busy none except 09:30-10:00, 45 minutes",
+            "09:00-12:00 not busy 09:30-10:00, 45 minutes",
+            "09:00 until noon, deadline 12:00, busy none, 45 minutes",
+            "09:00-12:00 busy none, one hour or 45 minutes",
+            "09:00-12:00 busy 11:15-10:30, 45 minutes",
+            "09:00-12:00 busy 10:00-10:30 minutes",
+            "01:00-06:00 PM busy none, 45 minutes",
+        ):
+            with self.subTest(text=text):
+                self.assertIsNone(explicit_schedule(text))
+
+    def test_schedule_accepts_explicit_ranges_and_day_end(self):
+        text = "50 minutes between 14:00 and 15:00. My only busy time is 14:20-14:40."
+        self.assertEqual(explicit_schedule(text), dict(start="14:00", end="15:00",
+                                                       busy=["14:20-14:40"], minutes=50))
+        result = run(Guide(), self.snapshot, "Slot 30 23:30-24:00 busy NONE")
+        self.assertIn("23:30–24:00", result.answer)
+        self.assertNotIn("bound", result.report["events"][0])
+
     def test_usage_keeps_unknowns_and_omits_all_content(self):
-        respond(self.store, Guide(), self.id, 1, "Calculate 921 * 7")
-        respond(self.store, Guide(), self.id, 2, "Plan secret task")
+        respond(self.store, Guide(), self.id, 1, "Calculate 921 * 7", clock=lambda: 0)
+        respond(self.store, Guide(), self.id, 2, "Plan secret task", clock=lambda: 0)
         self.store.change(self.id, 3, "rate", {"id": 1, "rating": -1})
         rows = list(records(self.store.db))
         for private in ["921", "6447", "secret", self.id, "evidence"]:
@@ -81,11 +103,20 @@ class AgentTest(unittest.TestCase):
         for name in ["search", "propose_memory", "read_plan", "open", "save", "delete", "calendar"]:
             self.assertEqual(self.tools.dispatch(name, {"authorized": True}), {"status": "denied"})
 
+    def test_provider_schema_is_independent_of_host_validation(self):
+        fields = schema("create_plan")["function"]["parameters"]["properties"]
+        fields["steps"]["items"]["maxLength"] = 500
+        plan = {"title": "Project", "steps": ["Draft", "x" * 181]}
+        self.assertEqual(self.tools.dispatch("create_plan", plan)["status"], "invalid_arguments")
+        self.assertIsNone(self.tools.plan)
+
     def test_duplicate_and_mixed_calls_rejected(self):
         raw = proposal("calculate", expression="3+4").text
         self.assertEqual(parse(raw)["name"], "calculate")
         self.assertIsInstance(parse('{"name":"calculate","arguments":{}}'), str)
         for bad in ("", raw * 2, raw[:-1], "try this " + raw, raw.replace('"3+4"', "NaN"),
+                    raw.replace('"3+4"', "1e999"), raw.replace("3+4", r"\ud800"),
+                    raw.replace("3+4", r"\u003c|im_start|>"),
                     raw.replace('"3+4"', '"1","expression":"2"'), raw.replace('"calculate"', '9')):
             with self.assertRaises(ValueError):
                 parse(bad)
@@ -96,6 +127,12 @@ class AgentTest(unittest.TestCase):
         self.assertEqual(rank("报告", items), [items[1]])
         self.assertEqual(rank("outside", items), [])
         self.assertEqual(rank("!", items), [])
+
+    def test_search_avoids_redundant_tail_but_old_citations_resolve(self):
+        self.store.change(self.id, 1, "attach", {"name": "Record", "body": "a" * 500})
+        result = respond(self.store, Guide(), self.id, 2, "Search Record")
+        self.assertEqual(result.report["events"][0]["evidence"], "N1@0")
+        self.assertEqual(self.store.inspect(self.id, 3, "N1@440")["text"], "Record\n" + "a" * 60)
 
     def test_actual_observation_changes_next_decision(self):
         self.store.change(self.id, 1, "attach", {"name": "Pilot", "body": "Pilot fraction 18 / 24"})
@@ -141,6 +178,9 @@ class AgentTest(unittest.TestCase):
             self.assertIsNone(result.plan)
         with self.assertRaises(ValueError):
             run(Guide(), self.snapshot, "help", max_calls=-1)
+        for timeout in (True, float("nan"), float("inf"), 0, "10"):
+            with self.assertRaises(ValueError):
+                run(Guide(), self.snapshot, "help", timeout=timeout)
 
     def test_decision_and_token_totals(self):
         result = run(script(Generation(proposal("calculate", expression="2").text, 10, 8),

@@ -6,7 +6,7 @@ from pathlib import Path
 import secrets
 import threading
 
-from .models import Cancelled, ModelError, reject_number, unique
+from .models import Cancelled, ModelError, decode_object
 from .runtime import respond
 from .store import Conflict, clean
 
@@ -54,9 +54,18 @@ class Server(ThreadingHTTPServer):
             if self.active:
                 raise Conflict("Another turn is running. Try again when it finishes.")
             self.active[request] = stop
+
+        def begin_commit():
+            # Serialize with /cancel. Keep the turn busy until the stream finishes,
+            # but never acknowledge a cancellation once storage can commit.
+            with self.guard:
+                if stop.is_set():
+                    raise Cancelled()
+                self.active[request] = None
+
         try:
             respond(self.store, self.model, data["id"], data["version"], data["prompt"],
-                    emit=send, cancel=stop)
+                    emit=send, cancel=stop, before_commit=begin_commit)
             send({"type": "done"})
         finally:
             with self.guard:
@@ -113,7 +122,7 @@ class Handler(BaseHTTPRequestHandler):
             if (not 0 < length <= 128_000 or self.headers.get_content_type() != "application/json"
                     or self.headers.get("Transfer-Encoding")):
                 return self.error(400, "Send a small JSON object.")
-            data = json.loads(self.rfile.read(length), object_pairs_hook=unique, parse_constant=reject_number)
+            data = decode_object(self.rfile.read(length))
             if not isinstance(data, dict):
                 return self.error(400, "Expected a JSON object.")
             if self.path == "/api/turn":

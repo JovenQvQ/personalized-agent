@@ -95,11 +95,25 @@ function modal(title, ...nodes) {
 const closeModal = () => $("modal").close();
 $("closeModal").onclick = closeModal;
 $("closeDrawer").onclick = () => $("drawer").close();
+// Remove closed dialogs' copies of private notes, source text and form inputs.
+for (const [dialog, content] of [["drawer", "settings"], ["modal", "content"]]) {
+  $(dialog).onclose = () => {
+    if ($(dialog).open) return;
+    $(content).replaceChildren();
+    if (dialog === "modal") {
+      $("modalTitle").textContent = "";
+      $("error").textContent = "";
+    }
+  };
+  $(dialog).oncancel = event => { if (changing) event.preventDefault(); };
+}
 
 if (location.hash.length > 1) {
   sessionStorage.setItem("access", location.hash.slice(1));
   history.replaceState(null, "", "/");
 }
+// Pasting the new private link after a server restart may only change the fragment.
+window.addEventListener("hashchange", () => { if (location.hash.length > 1) location.reload(); });
 async function post(path, data = {}) {
   const response = await fetch("/api/" + path, {
     method: "POST", body: JSON.stringify(data),
@@ -107,14 +121,18 @@ async function post(path, data = {}) {
   });
   if (path === "turn" && response.ok) return response.body;
   const result = await response.json();
-  if (result.error) throw new Error(result.error);
+  if (result.error) {
+    const error = new Error(result.error);
+    error.status = response.status;
+    throw error;
+  }
   return result;
 }
 
 function blank(project = "Personal") {
   return {project, purpose: "General", memory: false, notes: [], memories: [], turns: []};
 }
-let state = blank(), listing = {chats: []}, running = null;
+let state = blank(), listing = {chats: []}, running = null, changing = false;
 const isGuide = () => listing.model === "Offline guide";
 const idAndVersion = () => ({id: state.id, version: state.version});
 const examples = () => isGuide() ? [
@@ -135,30 +153,67 @@ function setPrompt(text) {
 function closeNav() { document.body.classList.remove("nav-open"); }
 function canChange() {
   if (running) throw new Error("Stop the current turn before switching chats or editing context.");
+  if (changing) throw new Error("Wait for the current change to finish.");
+}
+// Hold one short UI operation at a time, including the read-back after a write.
+// A slow response must never replace another chat or submit its edits elsewhere.
+async function exclusive(operation) {
+  canChange();
+  changing = true;
+  const surfaces = document.querySelectorAll("main, aside, dialog");
+  for (const node of surfaces) node.inert = true;
+  try {
+    return await operation();
+  } catch (error) {
+    if (error.status !== 409) throw error;
+    // Discard the stale form before loading a new version. Otherwise clicking
+    // Save a second time would silently overwrite another tab's changes.
+    closeModal();
+    await refresh();
+    throw new Error("This chat changed in another tab. Review the latest version before retrying.");
+  } finally {
+    for (const node of surfaces) node.inert = false;
+    changing = false;
+  }
+}
+async function load(id = state.id) {
+  listing = await post("list");
+  if (id && !listing.chats.some(chat => chat.id === id)) {
+    if (state.id === id) resetChat();
+    throw new Error("That chat has been deleted.");
+  }
+  if (id) state = await post("open", {id});
 }
 async function refresh(id = state.id, scroll = false) {
-  const [index, next] = await Promise.all([post("list"), id ? post("open", {id}) : null]);
-  listing = index;
-  if (next) state = next;
-  render(scroll);
+  try {
+    await load(id);
+  } finally {
+    render(scroll);
+  }
 }
 async function openChat(id) {
-  canChange();
-  closeModal();
-  closeNav();
-  await refresh(id, true);
+  await exclusive(async () => {
+    closeModal();
+    closeNav();
+    await refresh(id, true);
+    $("live").textContent = "";
+  });
   setPrompt("");
   notice();
 }
-function newChat() {
-  canChange();
+function resetChat() {
   state = blank(state.project);
   closeNav();
   closeModal();
   $("drawer").close();
+  $("live").textContent = "";
   notice();
-  render();
   setPrompt("");
+}
+function newChat() {
+  canChange();
+  resetChat();
+  render();
 }
 async function ensureChat() {
   if (!state.id) {
@@ -167,26 +222,27 @@ async function ensureChat() {
     state = await post("open", {id});
   }
 }
-async function change(action, fields) {
-  canChange();
-  await ensureChat();
-  try {
-    await post("change", {...idAndVersion(), action, fields});
-  } finally {
+function change(action, fields, target = null) {
+  return exclusive(async () => {
+    if (!target) await ensureChat();
+    const chat = target || idAndVersion();
+    try {
+      await post("change", {...chat, action, fields});
+    } catch (error) {
+      if (action === "check") checklist();
+      throw error;
+    }
+    closeModal();
+    if (action === "delete" && chat.id === state.id) resetChat();
     await refresh();
-  }
-  closeModal();
+  });
 }
 function deleteChat(chat) {
-  modal("Delete this chat?", elem("p", "This removes its messages, checklist and attached notes. Approved project memories stay available separately."),
-    row(btn("Cancel", closeModal, "secondary"), btn("Delete chat", async () => {
-      canChange();
-      const version = chat.id === state.id ? state.version : (await post("open", {id: chat.id})).version;
-      await post("change", {id: chat.id, version, action: "delete", fields: {}});
-      if (chat.id === state.id) newChat();
-      closeModal();
-      await refresh();
-    }, "danger secondary")));
+  const target = chat.id === state.id ? idAndVersion() : {id: chat.id, version: chat.version};
+  modal("Delete this chat?", elem("strong", chat.project + " · " + (chat.title || "New chat"), "record"),
+    elem("p", "This removes its messages, checklist and attached notes. Approved project memories stay available separately."),
+    row(btn("Cancel", closeModal, "secondary"),
+      btn("Delete chat", () => change("delete", {}, target), "danger secondary")));
 }
 function historyList(target, term = "") {
   target.replaceChildren();
@@ -267,7 +323,7 @@ function noteEditor(name = "", body = "") {
       title.label, text.label, submit("Attach to chat")));
 }
 async function inspectSource(source) {
-  const record = await post("source", {...idAndVersion(), source});
+  const record = await exclusive(() => post("source", {...idAndVersion(), source}));
   modal("Source " + record.id, elem("p", "From your current approved context."),
     elem("div", record.text, "sourceText"));
 }
@@ -338,7 +394,7 @@ $("file").onchange = () => safely(async () => {
   if (!f) return;
   canChange();
   if (f.size > 64000 || !/\.(txt|md)$/i.test(f.name)) throw new Error("Choose a small .txt or .md file.");
-  const text = await f.text();
+  const text = await exclusive(() => f.text());
   if (text.length > 16000) throw new Error("Select up to 16,000 characters and use Paste text in Context.");
   noteEditor(f.name, text);
 });
@@ -450,7 +506,7 @@ function bottom() {
 function render(scroll = false) {
   const home = !state.turns.length && !running;
   document.body.classList.toggle("home", home);
-  $("model").textContent = listing.model;
+  $("model").textContent = listing.model || "Disconnected";
   $("location").textContent = listing.persistent ? "Local storage" : "Temporary session";
   $("caption").textContent = isGuide() ? "Offline examples only. Start with Qwen for free-form chat." :
     "Runs locally. Check important answers and tool results.";
@@ -470,8 +526,11 @@ function render(scroll = false) {
   checklist();
   $("send").hidden = !!running;
   $("stop").hidden = !running;
-  $("send").disabled = !!running || !$("prompt").value.trim();
-  for (const id of ["attach", "project", "purpose", "memory", "context", "new", "mobileNew"]) {
+  $("send").disabled = !listing.model || !!running || !$("prompt").value.trim();
+  for (const id of ["history", "plan", "files"]) $(id).inert = !!running;
+  for (const action of $("conversation").querySelectorAll("button")) action.disabled = !!running;
+  for (const id of ["attach", "project", "purpose", "memory", "context", "new", "mobileNew",
+                    "help", "storage", "modelButton", "search"]) {
     $(id).disabled = !!running;
   }
   if (scroll) bottom();
@@ -479,10 +538,11 @@ function render(scroll = false) {
 }
 async function send() {
   const prompt = $("prompt").value.trim();
-  if (running || !prompt || !listing.model) return;
+  if (changing || running || !prompt || !listing.model) return;
   notice();
   const request = crypto.randomUUID();
-  running = request;
+  const turn = {request, started: false, stopped: false};
+  running = turn;
   setPrompt("");
   render();
   $("conversation").append(elem("div", prompt, "user"));
@@ -492,6 +552,8 @@ async function send() {
   let done = false;
   try {
     await ensureChat();
+    if (turn.stopped) throw new Error("Stopped before sending your message.");
+    turn.started = true;
     const stream = await post("turn", {...idAndVersion(), prompt, request});
     const reader = stream.pipeThrough(new TextDecoderStream()).getReader();
     let buffer = "", lastTool = "";
@@ -513,19 +575,25 @@ async function send() {
     }
     if (!done) throw new Error("Connection lost. Check the conversation before retrying.");
   } finally {
-    running = null;
-    if (!done && !$("prompt").value.trim()) setPrompt(prompt);
-    render();
-    await refresh(state.id, true);
-    const last = state.turns.at(-1);
-    $("live").textContent = done && last ? last.answer : "Stopped";
+    // Keep navigation and resubmission locked until the committed version arrives.
+    const chat = state.id;
+    try {
+      await load();
+    } finally {
+      running = null;
+      if (!done && chat === state.id && !$("prompt").value.trim()) setPrompt(prompt);
+      render(true);
+      const last = state.turns.at(-1);
+      $("live").textContent = done && last ? last.answer : "Stopped";
+      if (done && turn.stopped) notice("The turn finished and was saved before it could be stopped.");
+    }
   }
 }
 $("prompt").oninput = () => {
   const input = $("prompt");
   input.style.height = "auto";
   input.style.height = input.scrollHeight + "px";
-  $("send").disabled = !!running || !input.value.trim();
+  $("send").disabled = !listing.model || !!running || !input.value.trim();
   notice();
 };
 $("prompt").onkeydown = e => {
@@ -536,8 +604,12 @@ $("prompt").onkeydown = e => {
 };
 $("composer").onsubmit = e => { e.preventDefault(); safely(send); };
 $("stop").onclick = () => safely(async () => {
-  const result = await post("cancel", {request: running});
-  if (!result.cancelled && running) notice("The model is starting or already finished. Try stopping again.");
+  const turn = running;
+  if (!turn) return;
+  turn.stopped = true;
+  if (!turn.started) return;
+  const result = await post("cancel", {request: turn.request});
+  if (!result.cancelled && running === turn) notice("Stop was not accepted. The turn may be starting or already finishing.");
 });
 $("collapse").onclick = () => {
   closeNav();
@@ -582,4 +654,4 @@ document.addEventListener("keydown", e => {
   }
 });
 document.body.classList.add("home");
-safely(() => refresh());
+safely(() => exclusive(() => refresh()));

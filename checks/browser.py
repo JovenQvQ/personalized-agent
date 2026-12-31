@@ -11,7 +11,48 @@ from personal_agent.store import Store
 from personal_agent.web import Server
 
 
-def exercise(page, model, folder):
+def conflicting_changes(page, link):
+    """A stale confirmation or form must not apply to a newer version of a chat."""
+    other = page.context.new_page()
+    other.set_default_timeout(10000)
+
+    def rename_plan(title):
+        other.locator("#plan").get_by_role("button", name="Edit plan").click()
+        other.get_by_label("Title", exact=True).fill(title)
+        other.get_by_role("button", name="Save plan").click()
+        expect(other.locator("#plan")).to_contain_text(title)
+
+    try:
+        other.goto(link)
+        other.locator("#history .entry", has_text="Plan a project").locator("button").first.click()
+        entry = page.locator("#history .entry", has_text="Plan a project")
+        entry.hover()
+        entry.locator(".icon").click()
+        expect(page.locator("#modal")).to_contain_text("Orchard")
+        expect(page.locator("#modal")).to_contain_text("Plan a project")
+        rename_plan("Updated during deletion")
+        page.locator("#modal .danger").click()
+        expect(page.locator("#notice")).to_contain_text("changed")
+        expect(page.locator("#history .entry")).to_have_count(4)
+
+        page.click("#search")
+        page.get_by_label("Title or project").fill("Plan a project")
+        expect(page.locator("#content .entry")).to_have_count(1)
+        page.locator("#content .entry button").first.click()
+        expect(page.locator("#plan")).to_contain_text("Updated during deletion")
+        expect(page.locator("#plan input").first).to_be_checked()
+        page.locator("#plan").get_by_role("button", name="Edit plan").click()
+        page.get_by_label("Title", exact=True).fill("Stale edit")
+        rename_plan("Updated during editing")
+        page.get_by_role("button", name="Save plan").click()
+        expect(page.locator("#modal")).to_be_hidden()
+        expect(page.locator("#notice")).to_contain_text("changed")
+        expect(page.locator("#plan")).to_contain_text("Updated during editing")
+    finally:
+        other.close()
+
+
+def exercise(page, model, folder, link):
     live = isinstance(model, Qwen)
     errors = []
     page.on("pageerror", lambda exc: errors.append(str(exc)))
@@ -118,11 +159,7 @@ def exercise(page, model, folder):
         page.click("#closeDrawer")
         page.reload()
         expect(page.locator("#history .entry")).to_have_count(4)
-        page.click("#search")
-        page.get_by_label("Title or project").fill("Plan a project")
-        expect(page.locator("#content .entry")).to_have_count(1)
-        page.locator("#content .entry button").first.click()
-        expect(page.locator("#plan input").first).to_be_checked()
+        conflicting_changes(page, link)
         page.locator("#history .active").hover()
         page.locator("#history .active .icon").click()
         page.locator("#modal .danger").click()
@@ -141,10 +178,11 @@ def main():
     with Server(store, model) as server, sync_playwright() as playwright:
         Thread(target=server.serve_forever, daemon=True).start()
         browser = playwright.chromium.launch()
-        page = browser.new_page()
+        page = browser.new_context().new_page()
         try:
-            page.goto(f"http://127.0.0.1:{server.server_port}/#{server.token}")
-            exercise(page, model, args.screenshots)
+            link = f"http://127.0.0.1:{server.server_port}/#{server.token}"
+            page.goto(link)
+            exercise(page, model, args.screenshots, link)
         finally:
             browser.close()
             server.shutdown()
