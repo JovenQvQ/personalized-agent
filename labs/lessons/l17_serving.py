@@ -13,9 +13,12 @@ from labs.tiny import Decoder, cache_bytes, setup
 
 def tiled(q, k, v, block=7):
     """Online attention for a single query block. No full attention matrix."""
-    maximum = torch.full((len(q), 1), -torch.inf)
+    if (any(x.ndim != 2 for x in (q, k, v)) or not q.size(1) or q.size(1) != k.size(1)
+            or not len(k) or len(k) != len(v) or block < 1):
+        raise ValueError("Match query/key widths and provide one value per key.")
+    maximum = q.new_full((len(q), 1), -torch.inf)
     total = torch.zeros_like(maximum)
-    output = torch.zeros_like(q)
+    output = v.new_zeros((len(q), v.size(1)))
     for key, value in zip(k.split(block), v.split(block)):
         score = q @ key.T / math.sqrt(q.size(-1))
         new_max = torch.maximum(maximum, score.max(-1, keepdim=True).values)
@@ -34,6 +37,8 @@ def quantize(matrix):
 
 def verify_draft(model, prefix, draft):
     """Verify a greedy proposal in one causal pass, replacing the first mismatch."""
+    if any(x.ndim != 2 or x.size(0) != 1 or not x.size(1) for x in (prefix, draft)):
+        raise ValueError("Provide exactly one nonempty prefix and draft.")
     logits, _ = model(torch.cat((prefix, draft), 1))
     expected = logits[:, prefix.size(1) - 1:-1].argmax(-1)
     mismatch = (expected[0] != draft[0]).nonzero()

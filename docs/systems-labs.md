@@ -8,7 +8,7 @@ Use the same `python3 -m labs N --quiz` workflow. Each lesson in this chapter us
 
 **Do multiple workers help?** [Experiment](../labs/lessons/l18_teams.py)
 
-Two tables report pilot success counts. Comparing them requires both rows, compatible splits, verified numerators and denominators, and a shared budget. The coordinator can read serially, issue both lookups in parallel or give each isolated worker a structured task. Here the workers are deterministic functions in a thread pool. Simulated ticks separate the algorithmic schedule from actual thread timing.
+Two tables report pilot success counts. Comparing them requires both rows, compatible splits, verified numerators and denominators, and a shared budget. The coordinator checks the requested sources against an independent grant before either read. It can read serially, issue both lookups in parallel or give each worker a structured task. Here the workers are deterministic functions in a thread pool. The coordinator passes one row to each function. Threads share process memory, so this demonstrates data flow without enforcing isolation. Simulated ticks separate the algorithmic schedule from actual thread timing.
 
 | Policy | Calls charged | Simulated ticks | Result |
 | --- | ---: | ---: | --- |
@@ -60,9 +60,13 @@ Use `python3 -m labs 21`. A synthetic research project needs a three-bullet stat
 | Complete request | Use 18 of 24, calculate 75%, cite the request and say the evaluation is ongoing. |
 | Approved table | Retrieve the result, calculate the percentage and cite the note ID. |
 | Conflicting tables | Ask which row is authoritative. Avoid merging incompatible counts. |
-| Revoked source | Ask for the count or report the gap. No lookup is allowed. |
+| Revoked source | Attach the note and then detach it before inference. Report the gap and ask for the count. No lookup is allowed. |
 
-The direct baseline passes two cases with one tool call. The selective reference passes all four with four calls. Count the cost of a successful lookup and the cost of identifying a conflict. These are controlled policy examples. Compare them with the [separate live Qwen audit](agent-results.md#inspect-the-misses).
+The grader checks the exact three-line template, ordered tool calls, successful results, evidence IDs and final stop reason. It also compares the plan, notes and visible memory before and after inference and checks for a draft. Exact text matching suits this scripted exercise. For open-ended answers, score individual claims against evidence and allow valid paraphrases.
+
+**Updating a private copy.** If you started Lab 21 with the earlier checker, keep your edits. Compare your `evaluate()` with the [reference](../labs/lessons/l21_capstone.py) and add `events`, `stop` and `state_ok` to each row. The new checker recomputes the grades from those observations. Repeating `--init` preserves your copy.
+
+The expected outcomes follow from the four cases. The direct baseline can handle the complete request and the revoked source with one tool call in total. The selective reference should handle all four with four calls. Count the cost of a successful lookup and the cost of identifying a conflict. These are controlled policy examples. Compare them with the [separate live Qwen audit](agent-results.md#inspect-the-misses).
 
 **Practice.** Introduce a stale table, change one denominator and add a distractor from another split. Freeze a new set of cases before comparing policies. A response should fail if its facts are right but it touched an excluded source. Record an unmeasured side effect as unknown.
 

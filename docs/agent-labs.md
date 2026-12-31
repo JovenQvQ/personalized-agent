@@ -50,7 +50,7 @@ A retrieval pipeline filters by scope, chunks text, ranks candidates, packs a bu
 
 [Reciprocal rank fusion](https://cormack.uwaterloo.ca/cormack/cormacksigir09-rrf.pdf) adds `1/(60 + position)` for each list where a document occurs. A second pass promotes matching section names. Compare the exact project ID, a paraphrase and a query with no relevant note. A ranking always has a first candidate when the pool is nonempty. A useful retriever also needs an abstention rule.
 
-**Practice.** Vary the 17-term budget and the three-word fixed chunk width separately. Measure recall as retrieved relevant IDs divided by all relevant IDs. Measure precision as retrieved relevant IDs divided by all returned IDs. Record an empty denominator as unknown. Inspect whether a single chunk supports the split, numerator and denominator together. Force the approved reference chunk into context and repeat.
+**Practice.** Vary the 17-term budget and the three-word fixed chunk width separately. Measure recall as retrieved relevant IDs divided by all relevant IDs. Measure precision as retrieved relevant IDs divided by all returned IDs. Record an empty denominator as unknown. The fixture checks one complete row against the cited ID, revision and page. Reverse the numerator and denominator. Why would a keyword check miss the error? Force the approved reference chunk into context and repeat.
 
 **Explain.** The [live audit](agent-results.md#inspect-the-misses) retrieved the correct row and then reported the training count. Which intervention would fix a retrieval miss? Which one would check the answer against its citation? The app ranks authorized text using BM25. The hybrid and reranking methods here are experiments.
 
@@ -72,7 +72,7 @@ The critical path of a directed acyclic graph is the longest chain of prerequisi
 
 **Which questions are worth interrupting the user for?** [Experiment](../labs/lessons/l08_policy.py)
 
-Use `python3 -m labs 8 --json` to reproduce a small paired experiment. The fixture supplies three task families, four cases per project and separate development and evaluation projects. Each trial gets a fresh environment with one clarification opportunity. The decision rule receives the current fact, a grant and two callbacks. Only the evaluator sees the answer key.
+Use `python3 -m labs 8 --json` to reproduce a small paired experiment. The fixture supplies three task families and four cases per project. Development and evaluation use distinct projects and fact values but share case templates. Match each project, task and variant exactly once before resampling. Each trial gets a fresh environment with one clarification opportunity. The decision rule receives the current fact, a grant and two callbacks. Only the evaluator sees the answer key.
 
 | Policy | Correct outcomes / 24 | Questions | Unnecessary questions | Reads |
 | --- | ---: | ---: | ---: | ---: |

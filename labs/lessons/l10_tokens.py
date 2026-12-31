@@ -59,17 +59,27 @@ def bigram_loss(train, valid):
 
 
 def softmax(logits, temperature=1):
-    if temperature <= 0:
-        raise ValueError("Temperature must be positive.")
-    exps = [math.exp((z - max(logits)) / temperature) for z in logits]
-    return [v / sum(exps) for v in exps]
+    if not math.isfinite(temperature) or temperature <= 0:
+        raise ValueError("Temperature must be positive and finite.")
+    if not logits or not all(map(math.isfinite, logits)):
+        raise ValueError("Expected finite logits.")
+    peak = max(logits)
+    exps = [math.exp((z - peak) / temperature) for z in logits]
+    total = math.fsum(exps)
+    return [v / total for v in exps]
 
 
 def nucleus(probs, threshold):
-    keep = []
+    if not 0 < threshold <= 1 or not all(0 <= p <= 1 for p in probs) or not math.isclose(math.fsum(probs), 1):
+        raise ValueError("Expected normalized probabilities and a threshold in (0, 1].")
+    keep, mass = [], 0.0
     for i in sorted(range(len(probs)), key=lambda i: -probs[i]):
+        if probs[i] == 0:
+            break
         keep.append(i)
-        if sum(probs[j] for j in keep) >= threshold:
+        mass += probs[i]
+        # Allow one rounding step at the boundary, e.g. 0.6 + 0.3 vs 0.9.
+        if threshold < 1 and mass >= threshold - math.ulp(threshold):
             break
     return keep
 

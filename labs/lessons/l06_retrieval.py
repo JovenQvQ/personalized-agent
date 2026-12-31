@@ -20,6 +20,7 @@ DOCS = (
     ("F", "Review", "Collect two paper reviews.", 1, True),
 )
 QUERIES = (("pool gear", {"A"}), ("JQ71", {"B", "C"}), ("validation", {"C"}), ("mountains", set()))
+CLAIM = {"id": "C", "revision": 3, "page": 3, "split": "validation", "count": [11, 16]}
 
 
 def chunks(mode):
@@ -54,7 +55,7 @@ def fuse(*rankings):
     weights, by_id = defaultdict(float), {}
     for ranking in rankings:
         for position, doc in enumerate(ranking, 1):
-            key = (doc["id"], doc["offset"])
+            key = (doc["id"], doc["revision"], doc["page"], doc["offset"])
             weights[key] += 1 / (60 + position)
             by_id[key] = doc
     return [by_id[k] for k in sorted(weights, key=weights.get, reverse=True)]
@@ -68,6 +69,14 @@ def pack(docs, budget):
             packed.append(doc)
             budget -= cost
     return packed
+
+
+def supports(chunk, claim=CLAIM):
+    """Match the citation and the entire structured row in one chunk."""
+    passed, total = claim["count"]
+    expected = f"{chunk['section']} {claim['split']} split passed {passed} of {total}."
+    return (all(chunk[k] == claim[k] for k in ("id", "revision", "page"))
+            and chunk["text"].casefold() == expected.casefold())
 
 
 def experiment():
@@ -86,15 +95,12 @@ def experiment():
                               "precision": hits / len(found) if found else None,
                               "abstained": not found}
         scores[query] = measures
-    # A claim must be supported as a unit. One row cannot borrow another row's numerator.
-    def supports(chunk):
-        return all(word in terms(chunk["text"]) for word in ("validation", "11", "16"))
     support = {mode: [d["id"] for d in chunks(mode) if supports(d)] for mode in ("section", "fixed")}
     one = pack(rank("JQ71", docs), 8)
     reference = [d for d in docs if d["id"] == "C"]
     return {"queries": scores, "claim_support": support,
             "one_chunk_support": any(map(supports, one)), "reference_support": any(map(supports, reference)),
-            "valid_claim": {"id": "C", "revision": 3, "page": 3, "split": "validation", "count": [11, 16]}}
+            "valid_claim": {**CLAIM, "count": CLAIM["count"].copy()}}
 
 
 def check(data):
@@ -107,5 +113,5 @@ def check(data):
         raise AssertionError("Filter eligibility before scoring.")
     if not q["mountains"]["fusion"]["abstained"] or data["claim_support"] != {"section": ["C"], "fixed": []}:
         raise AssertionError("Preserve evidence with appropriate chunk boundaries.")
-    if data["one_chunk_support"] or not data["reference_support"]:
+    if data["one_chunk_support"] or not data["reference_support"] or data["valid_claim"] != CLAIM:
         raise AssertionError("Run the same question with reference evidence.")

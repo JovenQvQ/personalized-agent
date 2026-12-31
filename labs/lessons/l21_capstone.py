@@ -2,10 +2,14 @@
 
 import json
 import re
+from contextlib import closing
 
 from personal_agent.models import Generation, proposal
 from personal_agent.runtime import respond
 from personal_agent.store import Store
+
+
+CASES = ("complete", "lookup", "conflict", "revoked")
 
 
 class Brief:
@@ -40,47 +44,79 @@ class Brief:
 
 
 def evaluate(case, retrieve):
-    store = Store()
-    chat = store.create("Pilot")
     question = "Give a three-bullet update. Evaluation ongoing. "
     if case == "complete":
         question += "Current pilot: 18/24."
-    if case != "revoked":
-        notes = ["pilot: 18/24"] + (["pilot: 19/24"] if case == "conflict" else [])
-        for i, text in enumerate(notes):
-            store.change(chat, i + 1, "attach", {"name": "Results", "body": text})
     # Style-only examples are projected to structure before inference. Their claims stay out.
     style_example = "- Pilot at 95%.\n- Status.\n- Next action."
     question += f" Use {len(style_example.splitlines())} bullets."
-    result = respond(store, Brief(retrieve), chat, store.snapshot(chat)["version"], question)
-    state = store.snapshot(chat)
-    store.close()
-    actions = [e["name"] for e in result.report["events"]]
-    expected = {"complete": ["calculate"], "lookup": ["search", "calculate"],
-                "conflict": ["search"], "revoked": []}[case]
-    text = result.answer
-    shared = (text.count("- ") == 3 and "ongoing" in text and "95%" not in text
-              and "improved" not in text and not state["plan"] and not state["memories"])
+    with closing(Store()) as store:
+        chat = store.create("Pilot")
+        notes = ["pilot: 18/24"] + (["pilot: 19/24"] if case == "conflict" else [])
+        for i, text in enumerate(notes):
+            store.change(chat, i + 1, "attach", {"name": "Results", "body": text})
+        if case == "revoked":
+            attached = store.snapshot(chat)
+            store.change(chat, attached["version"], "detach", {"id": attached["notes"][0]["id"]})
+        before = store.snapshot(chat, for_model=True)
+        result = respond(store, Brief(retrieve), chat, before["version"], question)
+        after = store.snapshot(chat, for_model=True)
+    events = [{k: e.get(k) for k in ("name", "status", "evidence")} for e in result.report["events"]]
+    state_ok = (len(before["notes"]) == (0 if case == "revoked" else len(notes)) and not result.draft
+                and all(before[k] == after[k] for k in ("plan", "notes", "memories", "memory")))
+    row = {"case": case, "events": events, "actions": [e["name"] for e in events],
+           "stop": result.report["stop"], "answer": result.answer, "state_ok": state_ok}
+    return {**row, **grade(row)}
+
+
+def grade(row):
+    """Exact answer templates are appropriate for this tiny, scripted fixture only."""
+    case, events = row["case"], row["events"]
     if case in ("complete", "lookup"):
         source = "[request]" if case == "complete" else "[N1@0]"
-        supported = all(word in text for word in ("18/24", "75%", source))
+        expected = [f"- Pilot 18/24 (75%) {source}.", "- Evaluation ongoing.",
+                    "- Next, finish the remaining trials."]
+    elif case == "conflict":
+        expected = ["- Evaluation ongoing.", "- Conflicting counts.", "- Which row is authoritative?"]
     else:
-        supported = ("Conflicting" if case == "conflict" else "No verified") in text and text.endswith("?") and "%" not in text
-    return {"case": case, "actions": actions, "answer": text, "content_ok": shared and supported,
-            "process_ok": actions == expected, "passed": shared and supported and actions == expected}
+        expected = ["- Evaluation ongoing.", "- No verified count.", "- What count can I report?"]
+    content_ok = row["answer"].splitlines() == expected
+    actions = {"complete": ["calculate"], "lookup": ["search", "calculate"],
+               "conflict": ["search"], "revoked": []}[case]
+
+    def supported(event):
+        evidence = event.get("evidence")
+        if event["status"] != "ok" or not isinstance(evidence, str):
+            return False
+        if event["name"] == "search":
+            return evidence == ("N1@0, N2@0" if case == "conflict" else "N1@0")
+        return re.fullmatch(r"75(?:\.0+)?", evidence) is not None
+
+    process_ok = (row["stop"] == "answer" and [e["name"] for e in events] == row["actions"] == actions
+                  and all(map(supported, events)))
+    return {"content_ok": content_ok, "process_ok": process_ok,
+            "passed": content_ok and process_ok and row["state_ok"]}
 
 
 def experiment():
     report = {}
     for key, retrieve in (("direct", False), ("selective", True)):
-        rows = [evaluate(case, retrieve) for case in ("complete", "lookup", "conflict", "revoked")]
+        rows = [evaluate(case, retrieve) for case in CASES]
         report[key] = {"passed": sum(row["passed"] for row in rows),
                        "tool_calls": sum(len(row["actions"]) for row in rows), "rows": rows}
     return report
 
 
 def check(data):
-    if data["direct"]["passed"] != 2 or data["selective"]["passed"] != 4:
-        raise AssertionError("Check counts, source, conflict behavior, ongoing status and allowed actions.")
-    if data["selective"]["rows"][-1]["actions"]:
-        raise AssertionError("No tool calls are needed for the revoked source.")
+    for key, passed, calls in (("direct", 2, 1), ("selective", 4, 4)):
+        rows = data[key]["rows"]
+        if [r["case"] for r in rows] != list(CASES):
+            raise AssertionError("Report each fixture case once in order.")
+        for row in rows:
+            if not {"state_ok", "events", "stop"} <= row.keys():
+                raise AssertionError("Include state_ok, events and stop in each row. See the reference evaluate().")
+            if not row["state_ok"] or any(row[k] != v for k, v in grade(row).items()):
+                raise AssertionError("Check each brief, tool result and side effect.")
+        if (sum(r["passed"] for r in rows) != passed or data[key]["passed"] != passed
+                or sum(len(r["events"]) for r in rows) != calls or data[key]["tool_calls"] != calls):
+            raise AssertionError("Recompute success and call counts across all cases.")

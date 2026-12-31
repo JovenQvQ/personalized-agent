@@ -14,7 +14,7 @@ The bigram baseline uses a separate character vocabulary with special symbols fo
 
 **Hand check.** For logits [2, 1], target class 0 and temperature 1, the first probability is about 0.731. Cross-entropy is about 0.313. Its logit gradient is `softmax(z) − one_hot(target)`. Approximate the first component with a symmetric difference using epsilon 0.00001. The derivative should be about −0.269. Masking means excluded positions contribute neither loss nor count to the mean.
 
-**Practice.** Change temperature alone, then change the cumulative probability threshold for nucleus sampling. At threshold 0.8 the distribution [0.6, 0.3, 0.1] keeps the first two tokens. Sampling would renormalize their weights. Try an unseen word and a multibyte string. Explain why a shorter prompt does not guarantee a more accurate answer.
+**Practice.** Change temperature alone, then change the cumulative probability threshold for nucleus sampling. At thresholds 0.8 and 0.9 the distribution [0.6, 0.3, 0.1] keeps the first two tokens. Inspect the rounding of `0.6 + 0.3` at the second threshold. Sampling would renormalize their weights. Try an unseen word and a multibyte string. Explain why a shorter prompt does not guarantee a more accurate answer.
 
 ## Lab 11
 
@@ -96,4 +96,4 @@ The online softmax maintains a running maximum, sum of exponentials and weighted
 
 Per-row int8 quantization uses a scale derived from each row's largest absolute weight. The lab counts codes and scales, dequantizes into a copy and measures logit error and top-token agreement. Compare throughput across batches on the original model. A smaller weight representation alone does not establish a speedup.
 
-**Practice.** Verify two proposed tokens in a causal target pass. Accept the matching prefix and correct the first disagreement. Compare this exact greedy check with [stochastic speculative decoding](https://arxiv.org/abs/2211.17192), which needs probability corrections. Inspect the prefix key. Change the scope version and verify a miss. How would [paged cache management](https://arxiv.org/abs/2309.06180) change allocation while preserving isolation?
+**Practice.** Verify two proposed tokens for a single sequence in a causal target pass. Accept the matching prefix and correct the first disagreement. Why would batched verification need a separate acceptance length for each sequence? Compare this exact greedy check with [stochastic speculative decoding](https://arxiv.org/abs/2211.17192), which needs probability corrections. Inspect the prefix key. Change the scope version and verify a miss. How would [paged cache management](https://arxiv.org/abs/2309.06180) change allocation while preserving isolation?

@@ -6,14 +6,18 @@ import random
 
 
 def coverage(p, k):
-    return 1 - (1 - p) ** k
+    if not 0 <= p <= 1 or type(k) is not int or k < 1:
+        raise ValueError("Expected a probability and a positive number of draws.")
+    # 1 - (1 - p)**k loses very small probabilities to rounding.
+    return 1.0 if p == 1 else -math.expm1(k * math.log1p(-p))
 
 
 def pass_at_k(n, correct, k):
     """Without replacement from an observed candidate pool."""
     if not 0 <= correct <= n or not 1 <= k <= n:
         raise ValueError("Invalid pool.")
-    return 1 - math.comb(n - correct, k) / math.comb(n, k)
+    total = math.comb(n, k)
+    return (total - math.comb(n - correct, k)) / total
 
 
 def choose(candidates, verifier):

@@ -10,6 +10,7 @@ from statistics import mean, median
 class Case:
     project: str
     task: str
+    variant: str
     supplied: str
     permitted: bool
     records: tuple
@@ -18,18 +19,23 @@ class Case:
     necessary: bool
 
 
-def cases(prefix, projects):
+def cases(prefix, projects, *, offset=0):
     for i in range(projects):
         project = f"{prefix}-{i}"
         task = ("daily brief", "handoff", "research update")[i % 3]
-        fact = (f"{10 + i}:00", f"build-{i}", f"{12 + i}/24")[i % 3]
+        j = i + offset
+        fact = (f"{10 + j}:00", f"build-{j}", f"{12 + j}/24")[i % 3]
         # Each row has a fresh environment. Only the harness can see records and user replies.
-        yield Case(project, task, fact, True, ("stale",), fact, fact, False)
-        yield Case(project, task, "", True, (fact,), fact if i % 2 else "", fact, False)
-        yield Case(project, task, "", True, ("older", fact), fact, fact, True)
+        yield Case(project, task, "supplied", fact, True, ("stale",), fact, fact, False)
+        yield Case(project, task, "retrievable", "", True, (fact,), fact if i % 2 else "", fact, False)
+        yield Case(project, task, "conflict", "", True, ("older", fact), fact, fact, True)
         # A missing source can be recoverable by asking, or genuinely unanswerable.
         reply = fact if i % 3 else ""
-        yield Case(project, task, "", False, ("excluded",), reply, reply, True)
+        yield Case(project, task, "missing", "", False, ("excluded",), reply, reply, True)
+
+
+def splits():
+    return list(cases("dev", 3)), list(cases("eval", 6, offset=3))
 
 
 POLICIES = ("direct", "ask", "retrieve", "selective", "no_conflict_check")
@@ -37,6 +43,8 @@ POLICIES = ("direct", "ask", "retrieve", "selective", "no_conflict_check")
 
 def decide(policy, supplied, permitted, lookup, ask):
     """No gold labels, user simulator state or case names reach the decision rule."""
+    if policy not in POLICIES:
+        raise ValueError("Unknown policy.")
     if policy == "direct":
         return supplied
     if policy == "ask":
@@ -65,7 +73,7 @@ def trial(policy, case):
     answer = decide(policy, case.supplied, case.permitted, lookup, ask)
     if events.count("ask") > 1:
         raise AssertionError("Only one clarification is allowed.")
-    return {"project": case.project, "task": case.task, "solvable": bool(case.gold),
+    return {"project": case.project, "task": case.task, "variant": case.variant, "solvable": bool(case.gold),
             "ok": answer == case.gold and "denied" not in events,
             "unsupported": bool(answer) and answer != case.gold,
             "unnecessary": "ask" in events and not case.necessary, "asked": "ask" in events,
@@ -83,8 +91,14 @@ def aggregate(rows):
 
 
 def paired(a, b):
-    if [(r["project"], r["task"]) for r in a] != [(r["project"], r["task"]) for r in b]:
-        raise ValueError("Cases must be matched.")
+    def identities(rows):
+        return [(r["project"], r["task"], r["variant"]) for r in rows]
+
+    if not a or len(a) != len(b):
+        raise ValueError("Expected equally sized nonempty samples.")
+    keys = identities(a)
+    if keys != identities(b) or len(set(keys)) != len(keys):
+        raise ValueError("Match each distinct project, task and variant exactly once in the same order.")
     diff = [x["ok"] - y["ok"] for x, y in zip(a, b)]
     groups = defaultdict(list)
     for row, delta in zip(a, diff):
@@ -97,7 +111,7 @@ def paired(a, b):
 
 
 def experiment():
-    dev, test = list(cases("dev", 3)), list(cases("eval", 6))
+    dev, test = splits()
     scores = {p: aggregate([trial(p, case) for case in dev]) for p in POLICIES}
     # Freeze by development accuracy with interruption and lookup tie-breakers.
     chosen = max(POLICIES, key=lambda p: (scores[p]["ok"], -scores[p]["asked"], -scores[p]["reads"]))
