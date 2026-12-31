@@ -33,6 +33,8 @@ def rotary(x, position):
 class Attention(nn.Module):
     def __init__(self, width, heads, kv_heads, rope):
         super().__init__()
+        if any(type(n) is not int or n < 1 for n in (width, heads, kv_heads)):
+            raise ValueError("Width and head counts must be positive integers.")
         if width % heads or heads % kv_heads or (rope and width // heads % 2):
             raise ValueError("Use evenly grouped heads and even rotary widths.")
         self.dim, self.groups, self.rope = width // heads, heads // kv_heads, rope
@@ -85,16 +87,34 @@ class Block(nn.Module):
 class Decoder(nn.Module):
     def __init__(self, vocab=32, width=32, heads=4, kv_heads=2, depth=2, rope=False):
         super().__init__()
+        if type(depth) is not int or depth < 1:
+            raise ValueError("The decoder needs at least one layer.")
         self.embedding = nn.Embedding(vocab, width)
         self.position = None if rope else nn.Embedding(512, width)
         self.blocks = nn.ModuleList(Block(width, heads, kv_heads, rope) for _ in range(depth))
+        self.kv_heads, self.head_dim = kv_heads, width // heads
         self.norm = nn.LayerNorm(width)
         self.head = nn.Linear(width, vocab, bias=False)
 
-    def forward(self, ids, cache=None):
-        offset = 0 if cache is None else cache[0][0].size(-2)
-        if cache is not None and len(cache) != len(self.blocks):
+    def _prefix_length(self, cache, batch_size):
+        """All layers must describe the same prefix before assigning positions."""
+        if cache is None:
+            return 0
+        if not isinstance(cache, (list, tuple)) or len(cache) != len(self.blocks):
             raise ValueError("Each layer needs one cache entry.")
+        for i, pair in enumerate(cache):
+            if (not isinstance(pair, (tuple, list)) or len(pair) != 2
+                    or any(not torch.is_tensor(t) or t.ndim != 4 for t in pair)):
+                raise ValueError("Each cache entry needs a key and value in B,H,T,D order.")
+            if i == 0:
+                length = pair[0].size(2)
+            expected = (batch_size, self.kv_heads, length, self.head_dim)
+            if any(t.shape != expected for t in pair):
+                raise ValueError("Cache batch, KV heads, prefix length and head width must match.")
+        return length
+
+    def forward(self, ids, cache=None):
+        offset = self._prefix_length(cache, ids.size(0))
         pos = torch.arange(offset, offset + ids.size(1), device=ids.device)
         x = self.embedding(ids)
         if self.position is not None:

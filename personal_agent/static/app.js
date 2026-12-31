@@ -309,7 +309,7 @@ function scopeEditor() {
 }
 function memoryEditor(item = {}, edit = false, draft = null) {
   const key = field("Label", item.key || "", 60);
-  const value = field("Fact or preference", item.value || "", 400, true);
+  const value = field("Fact or preference", item.value || "", 400);
   modal(edit ? "Edit memory" : "Review memory",
     elem("p", "Available to chats in “" + state.project + "” only when project memory is enabled."),
     form(() => change("save", {key: key.input.value, value: value.input.value,
@@ -507,8 +507,13 @@ function render(scroll = false) {
   const home = !state.turns.length && !running;
   document.body.classList.toggle("home", home);
   $("model").textContent = listing.model || "Disconnected";
-  $("location").textContent = listing.persistent ? "Local storage" : "Temporary session";
-  $("caption").textContent = isGuide() ? "Offline examples only. Start with Qwen for free-form chat." :
+  $("modelButton").querySelector(".dot").hidden = !listing.model;
+  $("storage").disabled = !listing.model || !!running;
+  $("starters").hidden = !listing.model;
+  $("location").textContent = !listing.model ? "Storage unavailable" :
+    listing.persistent ? "Local storage" : "Temporary session";
+  $("caption").textContent = !listing.model ? "Open the current private link printed by the server." :
+    isGuide() ? "Offline examples only. Start with Qwen for free-form chat." :
     "Runs locally. Check important answers and tool results.";
   $("project").querySelector("span").textContent = state.project;
   $("purpose").querySelector("span").textContent = state.purpose;
@@ -530,7 +535,7 @@ function render(scroll = false) {
   for (const id of ["history", "plan", "files"]) $(id).inert = !!running;
   for (const action of $("conversation").querySelectorAll("button")) action.disabled = !!running;
   for (const id of ["attach", "project", "purpose", "memory", "context", "new", "mobileNew",
-                    "help", "storage", "modelButton", "search"]) {
+                    "help", "modelButton", "search"]) {
     $(id).disabled = !!running;
   }
   if (scroll) bottom();
@@ -638,11 +643,12 @@ $("storage").onclick = () => modal($("location").textContent,
     "This session uses memory only. All chats and approved memories disappear when the server stops."),
   elem("p", "Use the trash icon next to a chat to remove it. Manage project memories separately in Context. Your ratings stay here."),
   btn("Open context", () => { closeNav(); closeModal(); showContext(); }, "secondary"));
-$("help").onclick = $("modelButton").onclick = () => modal(listing.model || "Connect",
+$("help").onclick = $("modelButton").onclick = () => listing.model ? modal(listing.model,
   elem("p", isGuide() ? "This is a rule-based tour. Try the exact formats below. For a live language model, start the server with --model qwen." :
     "A local language model chooses tools and sees their results. Open the line above a reply to inspect a turn."),
   elem("p", "Pick a project and purpose before sending. Enable memory in Context to save and recall facts in the same project. To try an example, select a prompt."),
-  ...examples().map(example => btn(example, () => { closeModal(); closeNav(); setPrompt(example); }, "example")));
+  ...examples().map(example => btn(example, () => { closeModal(); closeNav(); setPrompt(example); }, "example"))) :
+  modal("Connect to the agent", elem("p", "Start the local server and open its private link. A restart creates a new link."));
 ["starterPlan","starterTime","starterCalc"].forEach((id, i) => {
   $(id).onclick = () => setPrompt(examples()[i]);
 });

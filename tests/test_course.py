@@ -130,6 +130,27 @@ class CourseTest(unittest.TestCase):
             self.assertEqual(b"".join(encode(value, merges)).decode("utf-8"), value)
 
     @unittest.skipUnless(importlib.util.find_spec("torch"), "requires optional PyTorch")
+    def test_decoder_cache_requires_consistent_prefixes(self):
+        import torch
+        from labs.tiny import Decoder
+
+        for invalid in ({"heads": 0}, {"kv_heads": 0}, {"depth": 0}):
+            with self.subTest(config=invalid), self.assertRaises(ValueError):
+                Decoder(**invalid)
+        with torch.inference_mode():
+            model = Decoder(rope=True).eval()
+            ids = torch.tensor([[1, 2, 3, 4]])
+            _, cache = model(ids[:, :2])
+            tail, _ = model(ids[:, 2:], cache)
+            torch.testing.assert_close(tail, model(ids)[0][:, 2:])
+            k, v = cache[1]
+            short = (k[:, :, :1], v[:, :, :1])
+            for invalid in ([], [cache[0]], [cache[0], short], [cache[0], (k, short[1])],
+                            [cache[0], (k[:, :1], v[:, :1])]):
+                with self.assertRaises(ValueError):
+                    model(ids[:, 2:], invalid)
+
+    @unittest.skipUnless(importlib.util.find_spec("torch"), "requires optional PyTorch")
     def test_tiled_attention_and_single_sequence_verification(self):
         import torch
         from labs.lessons.l17_serving import tiled, verify_draft
