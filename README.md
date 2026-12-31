@@ -12,7 +12,7 @@ Open the private link printed in your terminal. Try **Make a plan**, tick a step
 
 Choose a project and purpose before sending. Add a text note or turn on project memory in **Context**. A proposed memory needs your approval before it becomes available in another chat. The assistant has no file browser, shell or calendar connection. Read [how data, tools and cancellation work](docs/agent.md).
 
-The [Qwen integration report](docs/agent-results.md) walks through a two-tool calculation, a missed memory and a wrong answer with a correct citation.
+The [Qwen integration report](docs/agent-results.md) walks through a two-tool calculation, a missed memory and a wrong answer with a correct citation. Its historical scores use the original grader. The [current checks](docs/agent-results.md#current-grader) score the tool trace, answer and saved state separately.
 
 ![Personal Agent with a local Qwen model, project selector and memory controls](docs/images/chat.png)
 

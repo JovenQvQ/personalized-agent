@@ -42,7 +42,19 @@ python3 -m personal_agent --model qwen --temporary
 
 For a remote server, keep the listener on loopback. In another terminal use `ssh -N -L 8765:127.0.0.1:8765 user@server`, substituting your SSH destination. Open the printed URL in a browser on the client. Use the same port on both ends if you change `--port`. Prompts, attached data and history are processed on the machine running the server.
 
-Try “Make a three-step plan to prepare a research presentation”, then “What is the next incomplete step in my plan?” For scheduling, give a single 24-hour window, followed by a complete busy list and an unambiguous duration. Use “I work 09:00 to 12:00. My only busy time is 09:30–10:00. Find the first free 45 minutes.” No calendar is connected. No reminders, bookings or external messages are sent.
+Try “Make a three-step plan to prepare a research presentation”, then “What is the next incomplete step in my plan?”
+
+### Schedule a block of time
+
+Use one same-day window in 24-hour `HH:MM` format, followed by up to 32 busy ranges or `busy none`. Give one duration in whole minutes or hours. Keep dates, time zones and unrelated numbers out of the request. No calendar is connected. No reminders, bookings or external messages are sent.
+
+| Request | Expected behavior when the model calls `find_slot` |
+| --- | --- |
+| I work 09:00 to 12:00. My only busy time is 09:30–10:00. Find the first free 45 minutes. | The first gap is too short. Return 10:00–10:45. |
+| 14:00–15:00, busy 14:20–14:40, 50 minutes | Report that no uninterrupted block fits. |
+| 14:00–15:00, busy 14:20–14:70, 20 minutes | Ask for a complete schedule. The end time is invalid. |
+
+The host reads intervals from the current message. It can correct a model proposal or ask for clarification. It recognizes a limited set of phrases. Check the tool trace and verify the intervals before relying on a free-form answer.
 
 ## Follow a decision in the code
 
@@ -67,6 +79,7 @@ The policy is hybrid. The host hides scheduling when the request contains no clo
 - **Scoped lookup.** Only this chat's notes and enabled project memories are searchable. BM25 ranks chunks after filtering. IDs such as `M4.v2` or `N3@440` identify memory revisions or note character offsets. The app keeps the current memory value with a revision number. A correction replaces the old value.
 - **Revocation.** Removing a note, disabling access, editing or forgetting a memory invalidates affected model history and hides possibly derived plans from subsequent inference. Current turns may already have seen the old data. The host checks for version changes between decisions and again before committing. Prior messages and checklists remain visible to you. Delete those chats separately to remove copies. Deleting a chat preserves separately approved project memories. No guarantee of erasing backups or operating-system copies.
 - **Plan edits.** Changing a checklist starts a fresh model context to avoid replaying stale progress. Your visible history stays intact. An edit to a hidden checklist keeps it private.
+- **Concurrent changes.** Saving an edit or confirming deletion uses the version you saw. If another tab changed the chat, review the refreshed state before retrying. An accepted stop discards the pending reply and plan. Once the server starts committing, it declines cancellation. If the connection drops, reopen the chat to check what was saved before resending.
 - **Limits.** The database is plaintext. The model can make unsupported claims, miss facts and misunderstand times. Tool checks constrain actions. Free-form prose needs human review. The server serializes generations, streams status events and supports cooperative cancellation between tokens. The time budget is checked around model calls. It cannot forcibly interrupt a hung driver. There is no background worker or hosted API.
 
 ## Measure and reproduce
@@ -84,4 +97,4 @@ python3 -m checks.transfer --audit
 python3 -m checks.browser --qwen
 ```
 
-The browser check creates an in-memory server and uses fictional inputs. Pass `--screenshots screenshots` to keep local images. The live scripts print results for review. A normal process exit alone says nothing about model accuracy.
+The browser check creates an in-memory server and uses fictional inputs. Pass `--screenshots screenshots` to keep local images. The two evaluation scripts accept `--json` for a single report and `--strict` for a failing exit status on a missed case. Review the [grading rules and limitations](agent-results.md#current-grader) before interpreting the counts.
