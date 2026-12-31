@@ -60,8 +60,8 @@ Trace the implementation through the [module guide](docs/agent.md#follow-a-decis
 | `context` | Pack the goal, constraints, examples and approved evidence within input and output budgets. | Drop a distractor while preserving the current deadline, its source and the access limits. |
 | `policy` | Choose between a direct response, a tool call, clarification and termination. | A complete request triggers no unnecessary question. |
 | `scope` | Check source, purpose, action and destination before access. Keep authority outside model control. | A revoked source never reaches a tool or the model, even through a stored reference. |
-| `tools` | Validate arguments and results. Start with `list_tasks` and `find_free_slots`. | Merge overlapping intervals. Distinguish unknown availability from a free day. |
-| `memory` | Store approved task state, preferences and project decisions with provenance and revision history. | A new deadline replaces the old one. Deletion removes the item from retrieval and derived indexes. |
+| `tools` | Validate arguments and results. Start with `read_plan` and `find_slot`. | Merge overlapping intervals. Distinguish unknown availability from a free day. |
+| `memory` | Keep the current approved fact and its revision number per project. Historical values are outside the current design. | A new deadline replaces the old one. Deletion removes the item from retrieval and invalidates affected model context. |
 | `retrieval` | Select allowed evidence under a token budget and preserve source IDs. | A relevant record from another project is excluded before ranking. |
 | `verification` | Check claims against evidence, time constraints and actual tool results before presenting them. | A proposed calendar entry never appears as a confirmed booking. |
 | `tracing` | Record observable events, retries, stop reasons and costs when available. Separate private, opt-in usage records from synthetic evaluation traces. | Reconstruct a synthetic failure without storing private content or hidden reasoning. |

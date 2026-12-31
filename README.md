@@ -1,6 +1,18 @@
 # Personalized Agent
 
+[**Open the interactive website ↗**](https://jovenqvq.github.io/personalized-agent/) · [Browse 21 labs](https://jovenqvq.github.io/personalized-agent/#labs) · [Run the agent](docs/agent.md) · [Review the results](docs/agent-results.md)
+
 Personalized Agent is a local, single-user assistant and a hands-on course in building one. Its Python ReAct loop connects a language model to scoped tools, a checkable plan, project memory and a browser UI. The [portable skills](SETUP.md) also run independently in existing clients.
+
+## Try it in a browser
+
+The [public playground](https://jovenqvq.github.io/personalized-agent/#playground) uses sample data and deterministic JavaScript. No sign-in, model download or API key is required. Reloading clears the examples and quiz answers. Use the local app for your own conversations, attachments and saved memories. See [how the website maps to the Python code](docs/website.md).
+
+| Example | Try this | Follow the code |
+| --- | --- | --- |
+| [Scheduling](https://jovenqvq.github.io/personalized-agent/#tools) | Add an overlapping meeting and inspect the earliest free interval. | [Tool registry](personal_agent/tools.py) · [Lab 1](docs/first-lab.md) |
+| [Project memory](https://jovenqvq.github.io/personalized-agent/#memory) | Approve a preference, change it and check which revision a fresh chat sees. | [Store](personal_agent/store.py) · [Lab 5](docs/agent-labs.md#lab-5) |
+| [Planning](https://jovenqvq.github.io/personalized-agent/#planning) | Complete steps out of order and see which task remains next. | [Agent loop](personal_agent/runtime.py) · [Lab 7](docs/agent-labs.md#lab-7) |
 
 ## Open the agent
 
@@ -8,7 +20,7 @@ Personalized Agent is a local, single-user assistant and a hands-on course in bu
 python3 -m personal_agent --temporary
 ```
 
-Open the private link printed in your terminal. Try **Make a plan**, tick a step, then ask `Next step`. The default **Offline guide** uses deterministic examples and requires Python 3.9+ only. For live conversation use `--model qwen` with the [cached model setup](docs/agent.md#live-qwen). Omit `--temporary` to keep local history in a private SQLite database.
+Open the private link printed in your terminal. Select **Make a plan**, send the suggested prompt, tick a step, then ask `Next step`. The default **Offline guide** uses deterministic examples and requires Python 3.9+ only. For live conversation use `--model qwen` with the [cached model setup](docs/agent.md#live-qwen). Omit `--temporary` to keep local history in a private SQLite database.
 
 Choose a project and purpose before sending. Add a text note or turn on project memory in **Context**. A proposed memory needs your approval before it becomes available in another chat. The assistant has no file browser, shell or calendar connection. Read [how data, tools and cancellation work](docs/agent.md).
 

@@ -4,6 +4,8 @@ The runtime, model adapter, tools, SQLite store and browser interface are writte
 
 ## First run
 
+For a quick preview, open the [public playground](https://jovenqvq.github.io/personalized-agent/#playground). It simulates three workflows with sample data. It has no access to this local app. Keep the private URL from your terminal out of public pages and messages.
+
 Use Python 3.9+ from the repository root. The guided tour uses the standard library and runs without weights, services or an API key.
 
 ```sh

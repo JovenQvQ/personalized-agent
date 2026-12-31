@@ -6,6 +6,8 @@ Each lesson answers one question about a working assistant. Start with the inter
 
 ## Study one lesson
 
+Start with the [browser quizzes](https://jovenqvq.github.io/personalized-agent/#labs) to make a prediction without installing anything. Select a lesson, choose an answer and read the explanation. The guide and source links open the corresponding files in this repository. The browser tracks answered questions for this page only. It does not run Python or grade practice code.
+
 From the repository root, run the following on your chosen lab machine.
 
 ```sh

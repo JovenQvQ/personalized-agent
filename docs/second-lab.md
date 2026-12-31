@@ -12,6 +12,8 @@
 
 The host has granted read access to a fictional calendar for that day. The model can see a function called `find_slot(day, minutes)`. There is no booking function.
 
+This lesson gives the tool a fictional data source to demonstrate the second model turn. The [local app](agent.md#schedule-a-block-of-time) and [public example](https://jovenqvq.github.io/personalized-agent/#tools) use `find_slot(start, end, busy, minutes)` with explicit intervals. In the app, the host renders the result directly.
+
 Before running the example, predict how many model turns, Python tool executions and user messages it will take to produce a grounded answer.
 
 ```sh
